@@ -1,7 +1,7 @@
 # BÀI LÀM – ĐÁNH GIÁ NĂNG LỰC FRONTEND (K24)
 
 - **Mã đề:** 02
-- **Họ tên:**
+- **Họ tên:** Trần Hoàng Duy
 - **Lớp:** HCM_K24_Lop01
 - **Link repository:** https://github.com/thduy190426/HCM_K24_Lop01_FrontEnd_DanhGiaNangLuc
 - **Hệ điều hành (Windows/macOS):** Windows
