@@ -1,43 +1,71 @@
 import { useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../api/axiosClient.js';
 import Layout from '../components/Layout.jsx';
 import ProductTable from '../components/ProductTable.jsx';
+import useDebounce from '../hooks/useDebounce.js';
+import useProductSearch from '../hooks/useProductSearch.js';
+
+const PAGE_LIMIT = 8;
 
 export default function ProductListPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const qParam = searchParams.get('q') || '';
+  const categoryParam = searchParams.get('category') || '';
+  const statusParam = searchParams.get('status') || '';
+  const rawPage = Number(searchParams.get('page'));
+  const pageParam = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+
+  const [searchInput, setSearchInput] = useState(qParam);
+  const debouncedSearch = useDebounce(searchInput, 500);
+
+  const [categories, setCategories] = useState([]);
   const [deletingProduct, setDeletingProduct] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [toast, setToast] = useState('');
 
-  async function loadProducts() {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.get('/products', { params: { page: 1, limit: 8 } });
-      setProducts(res.data.data);
-    } catch (err) {
-      setError(err.response?.data?.message || err.message || 'Không thể tải danh sách sản phẩm');
-    } finally {
-      setLoading(false);
-    }
-  }
+  const { data: products, total, loading, error, reload } = useProductSearch({
+    q: qParam,
+    category: categoryParam,
+    status: statusParam,
+    page: pageParam,
+    limit: PAGE_LIMIT,
+  });
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
 
   useEffect(() => {
-    loadProducts();
+    api
+      .get('/categories')
+      .then((res) => setCategories(res.data))
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    setSearchInput(qParam);
+  }, [qParam]);
+
+  useEffect(() => {
+    const trimmedInput = searchInput.trim();
+    const trimmedDebounced = debouncedSearch.trim();
+    if (trimmedDebounced === trimmedInput && trimmedDebounced !== qParam) {
+      updateParams({ q: trimmedDebounced, page: 1 });
+    }
+  }, [debouncedSearch, searchInput, qParam]);
 
   useEffect(() => {
     if (location.state?.toast) {
       setToast(location.state.toast);
-      navigate(location.pathname, { replace: true, state: {} });
+      navigate(
+        { pathname: location.pathname, search: location.search },
+        { replace: true, state: {} },
+      );
     }
-  }, [location.state, location.pathname, navigate]);
+  }, [location.state, location.pathname, location.search, navigate]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -45,17 +73,43 @@ export default function ProductListPage() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  function updateParams(updates) {
+    const next = new URLSearchParams(searchParams);
+    Object.entries(updates).forEach(([key, value]) => {
+      if (value === '' || value === null || value === undefined) {
+        next.delete(key);
+      } else {
+        next.set(key, String(value));
+      }
+    });
+    setSearchParams(next);
+  }
+
+  function handleCategoryChange(e) {
+    updateParams({ category: e.target.value, page: 1 });
+  }
+
+  function handleStatusChange(e) {
+    updateParams({ status: e.target.value, page: 1 });
+  }
+
+  function handlePageChange(nextPage) {
+    if (nextPage < 1 || nextPage > totalPages) return;
+    updateParams({ page: nextPage });
+  }
+
   async function handleConfirmDelete() {
     if (!deletingProduct || deleting) return;
     setDeleting(true);
+    setDeleteError('');
     try {
       await api.delete(`/products/${deletingProduct.id}`);
       setDeletingProduct(null);
       setToast('Đã xoá sản phẩm');
-      await loadProducts();
+      reload();
     } catch (err) {
       setDeletingProduct(null);
-      setError(err.response?.data?.message || 'Không thể xoá sản phẩm');
+      setDeleteError(err.response?.data?.message || 'Không thể xoá sản phẩm');
     } finally {
       setDeleting(false);
     }
@@ -81,6 +135,49 @@ export default function ProductListPage() {
         </button>
       </div>
 
+      <div className="filter-bar">
+        <input
+          type="text"
+          className="filter-search"
+          data-testid="search-input"
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+          placeholder="Tìm theo tên hoặc SKU..."
+          aria-label="Tìm kiếm sản phẩm"
+        />
+        <select
+          className="filter-select"
+          data-testid="category-filter"
+          value={categoryParam}
+          onChange={handleCategoryChange}
+          aria-label="Lọc theo danh mục"
+        >
+          <option value="">Tất cả</option>
+          {categories.map((cat) => (
+            <option key={cat.id} value={cat.id}>
+              {cat.name}
+            </option>
+          ))}
+        </select>
+        <select
+          className="filter-select"
+          data-testid="status-filter"
+          value={statusParam}
+          onChange={handleStatusChange}
+          aria-label="Lọc theo trạng thái"
+        >
+          <option value="">Tất cả</option>
+          <option value="active">Đang phát hành</option>
+          <option value="inactive">Ngừng phát hành</option>
+        </select>
+      </div>
+
+      {deleteError && (
+        <div className="form-general-error" data-testid="error-message">
+          {deleteError}
+        </div>
+      )}
+
       {loading && (
         <div className="state-box" data-testid="loading">
           Đang tải...
@@ -94,7 +191,7 @@ export default function ProductListPage() {
             type="button"
             className="btn-primary"
             data-testid="retry-button"
-            onClick={loadProducts}
+            onClick={reload}
           >
             Thử lại
           </button>
@@ -113,6 +210,32 @@ export default function ProductListPage() {
           onEdit={(id) => navigate(`/products/${id}/edit`)}
           onDelete={(product) => setDeletingProduct(product)}
         />
+      )}
+
+      {!loading && !error && (
+        <div className="pagination" data-testid="pagination">
+          <button
+            type="button"
+            className="btn-secondary"
+            data-testid="page-prev"
+            disabled={pageParam <= 1}
+            onClick={() => handlePageChange(pageParam - 1)}
+          >
+            Trước
+          </button>
+          <span className="page-current" data-testid="page-current">
+            {pageParam} / {totalPages}
+          </span>
+          <button
+            type="button"
+            className="btn-secondary"
+            data-testid="page-next"
+            disabled={pageParam >= totalPages}
+            onClick={() => handlePageChange(pageParam + 1)}
+          >
+            Sau
+          </button>
+        </div>
       )}
 
       {deletingProduct && (
